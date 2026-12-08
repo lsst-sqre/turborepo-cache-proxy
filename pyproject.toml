@@ -22,7 +22,7 @@ dependencies = [
     "fastapi>=0.100",
     "pydantic>2",
     "pydantic-settings>=2",
-    "safir>=5",
+    "safir>=16.0.0",
     "uvicorn[standard]>=0.34",
 ]
 dynamic = ["version"]
