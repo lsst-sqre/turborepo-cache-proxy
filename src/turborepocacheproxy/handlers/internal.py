@@ -10,7 +10,7 @@ or other information that should not be visible outside the Kubernetes cluster.
 
 from typing import Annotated, Literal
 
-import httpx
+import httpx2
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -71,7 +71,7 @@ async def get_index() -> Metadata:
     summary="Health check",
 )
 async def get_healthcheck(
-    proxy_client: Annotated[httpx.AsyncClient, Depends(proxy_client)],
+    proxy_client: Annotated[httpx2.AsyncClient, Depends(proxy_client)],
 ) -> HealthCheck | JSONResponse:
     """Check health of proxy and backend cache.
 
@@ -92,7 +92,7 @@ async def get_healthcheck(
 
     try:
         # Check backend cache status with a short timeout
-        timeout = httpx.Timeout(5.0, connect=5.0)
+        timeout = httpx2.Timeout(5.0, connect=5.0)
         response = await proxy_client.get(
             "/v8/artifacts/status", timeout=timeout
         )
