@@ -2,10 +2,10 @@
 
 from typing import Annotated
 
-import httpx
+import httpx2
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 from safir.dependencies.logger import logger_dependency
 from safir.slack.webhook import SlackRouteErrorHandler
 from starlette.background import BackgroundTask
@@ -75,7 +75,7 @@ async def handle_proxy_request(
         # (e.g., //v8/artifacts -> /v8/artifacts)
         backend_path = "/" + backend_path.lstrip("/")
 
-        url = httpx.URL(path=backend_path, query=request.url.query.encode())
+        url = httpx2.URL(path=backend_path, query=request.url.query.encode())
 
         # Add authentication for ducktors
         headers = filter_request_headers(request.headers)

@@ -60,7 +60,7 @@ uv run --only-group=tox tox run -e py -- -k "pattern"    # Run tests matching pa
 
 **Dependencies** (`dependencies/proxyclient.py`):
 
-- `ProxyClientDependency`: Provides a specialized `httpx.AsyncClient` for proxying
+- `ProxyClientDependency`: Provides a specialized `httpx2.AsyncClient` for proxying
 - Configured with no read/write timeouts (handles large artifact uploads/downloads)
 - Connection pooling (max 100 connections, 20 keepalive)
 - Must be closed in app lifespan hook
@@ -83,19 +83,28 @@ Tests use:
 
 - `pytest` with `pytest-asyncio` for async test support
 - `asgi-lifespan` to manage app startup/shutdown in tests
-- `respx` for mocking HTTP requests to the backend cache
-- `httpx.AsyncClient` with `ASGITransport` for testing the FastAPI app
+- The `httpx2_mock` fixture from `pytest-httpx2` (a `respx` router) for mocking HTTP requests to the backend cache
+- `httpx2.AsyncClient` with `ASGITransport` for testing the FastAPI app
 
 Test fixtures in `tests/conftest.py`:
 
 - `app`: FastAPI app wrapped in LifespanManager
 - `client`: AsyncClient configured to talk to test app
 
+The application, Safir, and the test client all use HTTPX2, but `respx` still speaks HTTPX:
+
+- Mock the backend with `httpx2_mock`, never with `respx_mock` or a plain `respx.mock`. Those patch HTTPX only, so an HTTPX2 client's requests pass them by and go to the real network. A test that expects a failure (the 503 health check tests) can still pass that way, so those tests also assert that the mocked route was called.
+- A mocked `return_value` must be an `httpx.Response`. That is the only reason `httpx` and `respx` remain development dependencies. Nothing in `src/` may import `httpx` or `httpcore`.
+- `httpx2_mock` fails a test that registers a route it never calls. Mark a test that means to leave a route uncalled with `@pytest.mark.httpx2(assert_all_called=False)`.
+- `httpx` and `httpx2` classes are unrelated, and mypy does not flag a mix-up: `Depends()` returns `Any`, so a handler's client annotation is never checked against what the dependency provides, and an `except httpx.ConnectError` that can never match an HTTPX2 error is not a type error.
+
+The proxy returns response bodies without decoding them, so what it sends the backend matters to callers. `ACCEPT_ENCODING` in `dependencies/proxyclient.py` fixes the `Accept-Encoding` offered for callers that send none, because HTTPX2 would otherwise also offer `zstd`. The tests at the end of `tests/handlers/external_test.py` pin this, upload framing, the timeouts, and the passthrough of encoded bodies and redirects. Add to them rather than trimming them when changing the client.
+
 ## Technology Stack
 
 - **FastAPI**: Web framework
 - **Safir**: Rubin Observatory's FastAPI utilities (logging, middleware, Slack alerts)
-- **httpx**: Async HTTP client for proxying
+- **HTTPX2** (`httpx2`): Async HTTP client for proxying, also used by Safir
 - **Pydantic**: Configuration and data validation
 - **uv**: Dependency management and tooling
 - **tox**: Test automation
