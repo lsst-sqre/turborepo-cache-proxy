@@ -575,3 +575,35 @@ async def test_backend_request_timeouts(
         "write": None,
         "pool": 10.0,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://storage.example.com/signed?x=1&y=2",
+        "https://storage.example.com:abc/signed",
+    ],
+)
+async def test_redirect_passthrough(
+    client: AsyncClient, httpx2_mock: respx.Router, location: str
+) -> None:
+    """Test that a redirect from the backend is returned, not followed.
+
+    This includes a redirect whose ``Location`` is not a valid URL. The
+    proxy does not interpret the header, so it is the caller's to reject.
+    """
+    route = httpx2_mock.route(
+        method="GET",
+        url__regex=rf".*{ARTIFACT_ID}.*teamId={TEAM_ID}",
+    ).mock(return_value=Response(302, headers={"location": location}))
+
+    response = await client.get(
+        f"/turborepo-cache/v8/artifacts/{ARTIFACT_ID}",
+        params={"teamId": TEAM_ID},
+    )
+
+    assert response.status_code == 302
+    assert response.headers.get_list("location") == [location]
+    assert route.call_count == 1
+    assert httpx2_mock.calls.call_count == 1
