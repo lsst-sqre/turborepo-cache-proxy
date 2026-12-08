@@ -94,3 +94,29 @@ async def test_healthcheck_backend_error(client: AsyncClient) -> None:
         assert data["status"] == "unhealthy"
         assert data["cache_backend"] == "unavailable"
         assert data["cache_url"] == BACKEND_URL
+
+
+@pytest.mark.asyncio
+async def test_healthcheck_backend_request(client: AsyncClient) -> None:
+    """Test the request that the health check sends to the backend."""
+    async with respx.mock:
+        route = respx.route(
+            method="GET",
+            url__regex=r".*/v8/artifacts/status",
+        ).mock(return_value=Response(200, json={"status": "enabled"}))
+
+        response = await client.get("/healthcheck")
+
+        assert response.status_code == 200
+        assert route.call_count == 1
+        backend_request = route.calls[0].request
+        assert backend_request.url == f"{BACKEND_URL}v8/artifacts/status"
+        assert backend_request.headers.get_list("accept-encoding") == [
+            "gzip, deflate"
+        ]
+        assert backend_request.extensions["timeout"] == {
+            "connect": 5.0,
+            "read": 5.0,
+            "write": 5.0,
+            "pool": 5.0,
+        }

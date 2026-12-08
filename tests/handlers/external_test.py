@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import gzip
+from collections.abc import AsyncGenerator
+from compression import zstd
+
 import pytest
 import respx
 from httpx import AsyncClient, Response
@@ -374,3 +378,186 @@ async def test_backend_connection_error(client: AsyncClient) -> None:
         data = response.json()
         assert "error" in data
         assert "Connection refused" in data["error"]
+
+
+@pytest.mark.asyncio
+async def test_upload_with_content_length(client: AsyncClient) -> None:
+    """Test that a sized upload reaches the backend with its length."""
+    async with respx.mock:
+        route = respx.route(
+            method="PUT",
+            url__regex=rf".*{ARTIFACT_ID}.*teamId={TEAM_ID}",
+        ).mock(return_value=Response(202, json={"urls": []}))
+
+        response = await client.put(
+            f"/turborepo-cache/v8/artifacts/{ARTIFACT_ID}",
+            params={"teamId": TEAM_ID},
+            content=ARTIFACT_DATA,
+        )
+
+        assert response.status_code == 202
+        assert route.call_count == 1
+        backend_request = route.calls[0].request
+        assert backend_request.headers.get_list("content-length") == [
+            str(len(ARTIFACT_DATA))
+        ]
+        assert "transfer-encoding" not in backend_request.headers
+        assert await backend_request.aread() == ARTIFACT_DATA
+
+
+@pytest.mark.asyncio
+async def test_upload_with_chunked_encoding(client: AsyncClient) -> None:
+    """Test that an upload of unknown length is streamed to the backend."""
+
+    async def artifact_chunks() -> AsyncGenerator[bytes]:
+        yield ARTIFACT_DATA[:10]
+        yield ARTIFACT_DATA[10:]
+
+    async with respx.mock:
+        route = respx.route(
+            method="PUT",
+            url__regex=rf".*{ARTIFACT_ID}.*teamId={TEAM_ID}",
+        ).mock(return_value=Response(202, json={"urls": []}))
+
+        response = await client.put(
+            f"/turborepo-cache/v8/artifacts/{ARTIFACT_ID}",
+            params={"teamId": TEAM_ID},
+            content=artifact_chunks(),
+        )
+
+        assert response.status_code == 202
+        assert route.call_count == 1
+        backend_request = route.calls[0].request
+        assert backend_request.headers.get_list("transfer-encoding") == [
+            "chunked"
+        ]
+        assert "content-length" not in backend_request.headers
+        assert await backend_request.aread() == ARTIFACT_DATA
+
+
+@pytest.mark.asyncio
+async def test_accept_encoding_default(client: AsyncClient) -> None:
+    """Test the Accept-Encoding sent for a caller that sends none.
+
+    The proxy returns the backend's response body to the caller without
+    decoding it, so the encodings it offers the backend on behalf of a caller
+    that did not say what it accepts must not grow with the HTTP client
+    library's own decoding support.
+    """
+    async with respx.mock:
+        route = respx.route(
+            method="GET",
+            url__regex=rf".*{ARTIFACT_ID}.*teamId={TEAM_ID}",
+        ).mock(return_value=Response(200, content=ARTIFACT_DATA))
+
+        del client.headers["accept-encoding"]
+        response = await client.get(
+            f"/turborepo-cache/v8/artifacts/{ARTIFACT_ID}",
+            params={"teamId": TEAM_ID},
+        )
+
+        assert response.status_code == 200
+        assert "accept-encoding" not in response.request.headers
+        assert route.call_count == 1
+        backend_request = route.calls[0].request
+        assert backend_request.headers.get_list("accept-encoding") == [
+            "gzip, deflate"
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "accept_encoding", ["identity", "zstd", "gzip, deflate, br, zstd"]
+)
+async def test_accept_encoding_passthrough(
+    client: AsyncClient, accept_encoding: str
+) -> None:
+    """Test that the caller's Accept-Encoding is what the backend sees."""
+    async with respx.mock:
+        route = respx.route(
+            method="GET",
+            url__regex=rf".*{ARTIFACT_ID}.*teamId={TEAM_ID}",
+        ).mock(return_value=Response(200, content=ARTIFACT_DATA))
+
+        response = await client.get(
+            f"/turborepo-cache/v8/artifacts/{ARTIFACT_ID}",
+            params={"teamId": TEAM_ID},
+            headers={"Accept-Encoding": accept_encoding},
+        )
+
+        assert response.status_code == 200
+        assert route.call_count == 1
+        backend_request = route.calls[0].request
+        assert backend_request.headers.get_list("accept-encoding") == [
+            accept_encoding
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("encoding", "encoded"),
+    [
+        ("gzip", gzip.compress(ARTIFACT_DATA)),
+        ("zstd", zstd.compress(ARTIFACT_DATA)),
+    ],
+)
+async def test_encoded_response_passthrough(
+    client: AsyncClient, encoding: str, encoded: bytes
+) -> None:
+    """Test that an encoded response body is returned still encoded."""
+    async with respx.mock:
+        route = respx.route(
+            method="GET",
+            url__regex=rf".*{ARTIFACT_ID}.*teamId={TEAM_ID}",
+        ).mock(
+            return_value=Response(
+                200,
+                headers={
+                    "content-type": "application/octet-stream",
+                    "content-encoding": encoding,
+                },
+                content=encoded,
+            )
+        )
+
+        async with client.stream(
+            "GET",
+            f"/turborepo-cache/v8/artifacts/{ARTIFACT_ID}",
+            params={"teamId": TEAM_ID},
+            headers={"Accept-Encoding": encoding},
+        ) as response:
+            body = b"".join([chunk async for chunk in response.aiter_raw()])
+
+        assert response.status_code == 200
+        assert route.call_count == 1
+        assert response.headers.get_list("content-encoding") == [encoding]
+        assert response.headers.get_list("content-length") == [
+            str(len(encoded))
+        ]
+        assert body == encoded
+        assert body != ARTIFACT_DATA
+
+
+@pytest.mark.asyncio
+async def test_backend_request_timeouts(client: AsyncClient) -> None:
+    """Test that proxied requests have no read or write timeout."""
+    async with respx.mock:
+        route = respx.route(
+            method="GET",
+            url__regex=rf".*{ARTIFACT_ID}.*teamId={TEAM_ID}",
+        ).mock(return_value=Response(200, content=ARTIFACT_DATA))
+
+        response = await client.get(
+            f"/turborepo-cache/v8/artifacts/{ARTIFACT_ID}",
+            params={"teamId": TEAM_ID},
+        )
+
+        assert response.status_code == 200
+        assert route.call_count == 1
+        backend_request = route.calls[0].request
+        assert backend_request.extensions["timeout"] == {
+            "connect": 5.0,
+            "read": None,
+            "write": None,
+            "pool": 10.0,
+        }
