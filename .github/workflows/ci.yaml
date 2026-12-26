@@ -73,4 +73,3 @@ jobs:
         ${{ (github.event_name == 'release' && github.event.action == 'published')
             || startsWith(github.head_ref, 'tickets/')
             || startsWith(github.head_ref, 't/') }}
-    secrets: inherit
