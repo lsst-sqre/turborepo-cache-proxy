@@ -24,6 +24,9 @@ env:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -50,6 +53,13 @@ jobs:
       group: docker
       queue: max
     needs: [test]
+    # The called workflow declares these permissions, so the caller has to
+    # grant all of them. packages: write pushes the image to ghcr.io.
+    permissions:
+      actions: write
+      contents: read
+      packages: write
+      statuses: read
     uses: lsst-sqre/multiplatform-build-and-push/.github/workflows/build.yaml@v4
     with:
       images: ghcr.io/${{ github.repository }}
