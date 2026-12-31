@@ -11,15 +11,16 @@ turborepo-cache-proxy is a FastAPI-based HTTP proxy that sits in front of a Turb
 ### Setup
 
 ```bash
-make init              # Set up dev environment (uv sync + pre-commit install)
-make update            # Update dependencies and reinitialize
+make init              # Set up dev environment (uv sync + prek install)
+make update            # Update dependencies and hooks (make update-deps), then make init
+make update-deps       # Update uv.lock, the hook pins and the uv version (releases at least 7 days old)
 ```
 
 ### Testing & Linting
 
 ```bash
 uv run --only-group=tox tox run -e py          # Run pytest with coverage
-uv run --only-group=tox tox run -e lint        # Run pre-commit linters
+uv run --only-group=tox tox run -e lint        # Run the hooks with prek
 uv run --only-group=tox tox run -e typing      # Run mypy type checking
 uv run --only-group=tox tox run -e coverage-report  # Generate coverage report
 # Run all checks (used in CI):
@@ -119,6 +120,12 @@ The proxy returns response bodies without decoding them, so what it sends the ba
 - Shared Ruff configuration in `ruff-shared.toml`
 - All FastAPI dependencies use `Annotated` type hints
 - Structured logging via structlog
+
+## Hooks and Dependency Updates
+
+- **Hooks:** prek runs the hooks in `.pre-commit-config.yaml` (`ruff-check`, `ruff-format`, pre-commit-hooks v6, and `uv-lock`). Each hook repository is pinned to a commit SHA with a `# frozen: <tag>` comment. Update the pins with `make update-deps` (`prek autoupdate --freeze --cooldown-days 7`, with the `--exclude-tag` patterns in `PREK_EXCLUDE_TAGS` that skip pre-release tags); **never run a plain `prek autoupdate`**, which puts tags back and takes pre-releases. A pinned hook still installs its tool from PyPI.
+- **`make update-deps`:** runs `uv lock --upgrade --exclude-newer "7 days"` followed by a plain `uv lock`, the `prek autoupdate` command above, and `scripts/update-uv-version.sh` (`UV_VERSION` in the workflows and the uv image in the `Dockerfile`). The packages in `uv.lock`, the hooks and uv itself all move to the newest release that is at least seven days old. The packages in `UV_COOLDOWN_EXEMPT` in the `Makefile` (the ones Rubin publishes: safir, safir-logging) are exempt and move to their newest release; add a name to that variable to exempt another package. The plain `uv lock` removes the cutoff that the first command records in `uv.lock`; with that record, `uv lock --check` and the `--locked` commands fail. A locked release that is less than seven days old moves back to an older one unless the package is exempt; `uv lock --upgrade-package <name>` takes it again. When `pyproject.toml` requires a release that young, the target fails with "No solution found"; the README section "When the wait blocks a release you need" describes the temporary exemption and pin that get around both. Don't set `exclude-newer` under `[tool.uv]`: it would also apply to Dependabot's uv runs and to every `uv sync`. The Periodic CI workflow runs this target before its tests.
+- **Dependabot:** monthly grouped pull requests for the GitHub Actions, the Docker base image, `uv` (the dependencies that `pyproject.toml` names, together with `uv.lock`) and `pre-commit` (the hook pins, commit and `# frozen:` comment together). Each of these updates waits seven days before it takes a release; security updates don't wait. A package that is only in `uv.lock` moves with `make update-deps` or a security update. `UV_VERSION` in the workflows and the uv image in the `Dockerfile` move **only** with `make update-deps`; nothing compares them with the `uv` pin in `uv.lock` or the `uv-lock` hook, which Dependabot can raise on its own.
 
 ## Environment Variables
 
