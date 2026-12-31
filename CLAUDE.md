@@ -11,15 +11,16 @@ turborepo-cache-proxy is a FastAPI-based HTTP proxy that sits in front of a Turb
 ### Setup
 
 ```bash
-make init              # Set up dev environment (uv sync + pre-commit install)
-make update            # Update dependencies and reinitialize
+make init              # Set up dev environment (uv sync + prek install)
+make update            # Update dependencies and hooks (make update-deps), then make init
+make update-deps       # Update uv.lock, the hook pins and the uv version
 ```
 
 ### Testing & Linting
 
 ```bash
 uv run --only-group=tox tox run -e py          # Run pytest with coverage
-uv run --only-group=tox tox run -e lint        # Run pre-commit linters
+uv run --only-group=tox tox run -e lint        # Run the hooks with prek
 uv run --only-group=tox tox run -e typing      # Run mypy type checking
 uv run --only-group=tox tox run -e coverage-report  # Generate coverage report
 # Run all checks (used in CI):
@@ -119,6 +120,12 @@ The proxy returns response bodies without decoding them, so what it sends the ba
 - Shared Ruff configuration in `ruff-shared.toml`
 - All FastAPI dependencies use `Annotated` type hints
 - Structured logging via structlog
+
+## Hooks and Dependency Updates
+
+- **Hooks:** prek runs the hooks in `.pre-commit-config.yaml` (`ruff-check`, `ruff-format`, pre-commit-hooks v6, and `uv-lock`). Each hook repository is pinned to a commit SHA with a `# frozen: <tag>` comment. Update the pins with `make update-deps` (`prek autoupdate --freeze --cooldown-days 7`, with the `--exclude-tag` patterns in `PREK_EXCLUDE_TAGS` that skip pre-release tags); **never run a plain `prek autoupdate`**, which puts tags back and takes pre-releases. A pinned hook still installs its tool from PyPI.
+- **`make update-deps`:** runs `uv lock --upgrade` (newest release of every package, no wait), the `prek autoupdate` command above (releases at least seven days old), and `scripts/update-uv-version.sh` (`UV_VERSION` in the workflows and the uv image in the `Dockerfile`). The `uv-lock` hook can be at an older uv release than `uv.lock` and `UV_VERSION`; nothing compares them. The Periodic CI workflow runs this target before its tests.
+- **Dependabot:** monthly grouped pull requests for the GitHub Actions, the Docker base image and `pre-commit` (the hook pins, commit and `# frozen:` comment together). Each of these updates waits seven days before it takes a release; security updates don't wait. There are no Dependabot version updates for the Python dependencies: `uv.lock` moves with `make update-deps` or a security update.
 
 ## Environment Variables
 
